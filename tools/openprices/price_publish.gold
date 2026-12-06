@@ -1,0 +1,174 @@
+use os, json, crypto.hash
+into price_publish.amni
+
+```amni
+import os;
+import json;
+import crypto.hash;
+fn sh(cmd const byte[:]) bool { run_command(cmd) == 0 }
+fn env_or(k const byte[:], d const byte[:]) byte[>..] {
+	var v byte[>..] = [];
+	if !env(k, v) || v.len == 0 { v.clear(); v.append(d); }
+	v
+}
+fn jget(d json::Doc&, n int, k const byte[:]) int {
+	if n < 0 { return -1; }
+	var kb byte[>..] = [];
+	kb.append(k);
+	json::member(d, n, kb)
+}
+fn jstr(d json::Doc&, n int, k const byte[:]) const byte[:] {
+	let m = jget(d, n, k);
+	if m < 0 { return ""; }
+	let s, ok = json::as_string(d, m);
+	if ok { s } else { "" }
+}
+fn jint(d json::Doc&, n int, k const byte[:]) int {
+	let m = jget(d, n, k);
+	if m < 0 { return 0; }
+	d.nodes[m].whole as int
+}
+fn jq(out byte[>..]&, s const byte[:]) {
+	out.push('"');
+	for c in s {
+		let esc = if c == '"' { "\\\"" } else if c == '\\' { "\\\\" } else if c == '\n' { "\\n" } else { "" };
+		if esc.len > 0 { out.append(esc); } else { out.push(c); }
+	}
+	out.push('"');
+}
+fn hex_byte(out byte[>..]&, b byte) {
+	let hi = (b >> 4) as int;
+	let lo = (b & 15) as int;
+	out.push((if hi < 10 { 48 + hi } else { 87 + hi }) as! byte);
+	out.push((if lo < 10 { 48 + lo } else { 87 + lo }) as! byte);
+}
+fn sha_hex(data const byte[:]) byte[>..] {
+	let dg = crypto::digest(crypto::SHA256, data);
+	var out byte[>..] = [];
+	for b in dg { hex_byte(out, b); }
+	out
+}
+fn sq(out byte[>..]&, s const byte[:]) {
+	out.push('\'');
+	for c in s { if c == '\'' { out.append("'\\''"); } else { out.push(c); } }
+	out.push('\'');
+}
+fn upload_batch(out_dir const byte[:], tag const byte[:], repo const byte[:], files const byte[>..][>..]&, a int, b int) bool {
+	var cmd byte[>..] = [];
+	cmd.append("cd "); sq(cmd, out_dir);
+	cmd.append(" && gh release upload "); sq(cmd, tag);
+	cmd.append(" -R "); sq(cmd, repo);
+	cmd.append(" --clobber");
+	for i in a..b { cmd.push(' '); sq(cmd, files[i]); }
+	for try_i in 3 {
+		if sh(cmd) { return true; }
+		if try_i < 2 { sleep_ms(35000 * (try_i + 1)); }
+	}
+	false
+}
+fn main() {
+	var no_build = false;
+	var dry = false;
+	let av = args();
+	for i in 1..av.len {
+		if av[i] == "--no-build" { no_build = true; }
+		if av[i] == "--dry-run" { dry = true; }
+	}
+	var home byte[>..] = [];
+	env("HOME", home);
+	let repo = env_or("AMNI_PRICE_DATA_REPO", "Amnibro/amni-price-data");
+	let tag = env_or("AMNI_PRICE_DATA_TAG", "packs");
+	let out_dir = env_or("AMNI_PRICE_PACKS_OUT", str(home, "/.cache/amni-price-packs/out"));
+	let tool_dir = str(home, "/ai/Everyday/Amni-Price/Amni-Price/tools/openprices");
+	if !no_build {
+		var bc byte[>..] = [];
+		bc.append("python3 "); sq(bc, str(tool_dir, "/build_tiles.py"));
+		bc.append(" --out "); sq(bc, out_dir);
+		if !sh(bc) { print("price_publish: build_tiles failed"); exit(1); }
+	}
+	var dc byte[>..] = [];
+	dc.append("cd "); sq(dc, out_dir);
+	dc.append(" && for f in tile_*.json.gz; do [ -f \"$f\" ] || continue; gzip -dc \"$f\" | sed 's/,\"generated\":\"[^\"]*\"//' | gzip -n -9 > \"$f.det\" && mv -f \"$f.det\" \"$f\"; done");
+	if !sh(dc) { print("price_publish: deterministic repack failed"); exit(1); }
+	let idx_path = str(out_dir, "/index.json");
+	var idx_raw byte[>..] = [];
+	if !read_file(idx_path, idx_raw) { print("price_publish: missing index.json"); exit(1); }
+	var doc = default<json::Doc>();
+	let root, err = json::parse(idx_raw, doc);
+	if root < 0 { print("price_publish: bad index.json"); exit(1); }
+	let tiles = jget(doc, root, "tiles");
+	var new_idx byte[>..] = [];
+	new_idx.append("{\"v\":1,\"generated\":"); jq(new_idx, jstr(doc, root, "generated"));
+	format(new_idx, ",\"tileDegrees\":", jint(doc, root, "tileDegrees"), ",\"source\":");
+	jq(new_idx, jstr(doc, root, "source"));
+	new_idx.append(",\"license\":"); jq(new_idx, jstr(doc, root, "license"));
+	new_idx.append(",\"tiles\":{");
+	var keys byte[>..][>..] = [];
+	var shas byte[>..][>..] = [];
+	var entry = if tiles >= 0 { doc.nodes[tiles].first } else { -1 };
+	while entry >= 0 {
+		let k = json::name_of(doc, entry);
+		var tbytes byte[>..] = [];
+		if !read_file(str(out_dir, "/tile_", k, ".json.gz"), tbytes) { print("price_publish: missing tile ", k); exit(1); }
+		let shx = sha_hex(tbytes);
+		if keys.len > 0 { new_idx.push(','); }
+		jq(new_idx, k);
+		format(new_idx, ":{\"stores\":", jint(doc, entry, "stores"), ",\"products\":", jint(doc, entry, "products"), ",\"prices\":", jint(doc, entry, "prices"), ",\"bytes\":", tbytes.len, ",\"sha256\":");
+		jq(new_idx, shx);
+		new_idx.push('}');
+		keys.push(copy(k));
+		shas.push(copy(shx));
+		entry = doc.nodes[entry].next;
+	}
+	new_idx.append("}}");
+	write_file(idx_path, new_idx);
+	let old_path = str(out_dir, "/.old-index.json");
+	delete_file(old_path);
+	var vc byte[>..] = [];
+	vc.append("gh release view "); sq(vc, tag); vc.append(" -R "); sq(vc, repo); vc.append(" >/dev/null 2>&1 || gh release create "); sq(vc, tag); vc.append(" -R "); sq(vc, repo); vc.append(" --title 'Price packs' --notes 'Nightly price tiles built from Open Prices (prices.openfoodfacts.org). Data (c) Open Food Facts contributors, ODbL 1.0.' >/dev/null");
+	if !dry && !sh(vc) { print("price_publish: release check failed"); exit(1); }
+	var dlc byte[>..] = [];
+	dlc.append("gh release download "); sq(dlc, tag); dlc.append(" -R "); sq(dlc, repo); dlc.append(" -p index.json -O "); sq(dlc, old_path); dlc.append(" --clobber 2>/dev/null || printf '{\"tiles\":{}}' > "); sq(dlc, old_path);
+	sh(dlc);
+	var old_raw byte[>..] = [];
+	read_file(old_path, old_raw);
+	delete_file(old_path);
+	var odoc = default<json::Doc>();
+	let oroot, oerr = json::parse(old_raw, odoc);
+	let otiles = jget(odoc, oroot, "tiles");
+	var changed byte[>..][>..] = [];
+	for i in keys.len {
+		let old_sha = jstr(odoc, jget(odoc, otiles, keys[i]), "sha256");
+		if old_sha != shas[i] { changed.push(str("tile_", keys[i], ".json.gz")); }
+	}
+	var gone byte[>..][>..] = [];
+	var oentry = if otiles >= 0 { odoc.nodes[otiles].first } else { -1 };
+	while oentry >= 0 {
+		let ok_name = json::name_of(odoc, oentry);
+		var present = false;
+		for k in keys { if k == ok_name { present = true; break; } }
+		if !present { gone.push(str("tile_", ok_name, ".json.gz")); }
+		oentry = odoc.nodes[oentry].next;
+	}
+	if dry {
+		print("dry-run: ", changed.len, " changed tiles, ", gone.len, " removed of ", keys.len);
+		exit(0);
+	}
+	var off = 0;
+	while off < changed.len {
+		let end = if off + 15 < changed.len { off + 15 } else { changed.len };
+		if !upload_batch(out_dir, tag, repo, changed, off, end) { print("price_publish: upload failed at ", off); exit(1); }
+		off = end;
+		if off < changed.len { sleep_ms(2500); }
+	}
+	for g in gone {
+		var dcmd byte[>..] = [];
+		dcmd.append("gh release delete-asset "); sq(dcmd, tag); dcmd.push(' '); sq(dcmd, g); dcmd.append(" -R "); sq(dcmd, repo); dcmd.append(" -y >/dev/null 2>&1 || true");
+		sh(dcmd);
+	}
+	var idxc byte[>..] = [];
+	idxc.append("cd "); sq(idxc, out_dir); idxc.append(" && gh release upload "); sq(idxc, tag); idxc.append(" -R "); sq(idxc, repo); idxc.append(" --clobber index.json");
+	if !sh(idxc) { print("price_publish: index.json upload failed"); exit(1); }
+	print("published ", changed.len, " changed tiles, removed ", gone.len);
+}
+```
