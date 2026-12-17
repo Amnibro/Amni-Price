@@ -1,12 +1,6 @@
 # Amni-Price
 
-**Find out who's really cheapest.** Point your phone at a shelf tag or a receipt. Amni-Price
-reads the price with on-device OCR, matches it to the product, and builds your own price
-intelligence across every store you shop at.
-
-Retailers use algorithms and AI to set prices by store, by day and by shopper. Amni-Price is
-the consumer's side of that shelf: a fast, private record of what things *actually* cost, so
-you can see which business really has the most affordable goods.
+Scan a shelf tag or receipt to see what you paid for the same item at other stores. Amni-Price reads the price on your phone and adds it to your history.
 
 ## Get it
 
@@ -14,7 +8,7 @@ you can see which business really has the most affordable goods.
 | --- | --- |
 | **GitHub Releases** | Download the signed APK from the [latest release](https://github.com/Amnibro/Amni-Price/releases/latest). |
 | **Obtainium** | [Add to Obtainium](https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/Amnibro/Amni-Price) or add `https://github.com/Amnibro/Amni-Price` by hand to get updates straight from GitHub releases. |
-| **Google Play (closed beta)** | Testers join at [play.google.com/apps/testing/com.amniscient.price](https://play.google.com/apps/testing/com.amniscient.price). Not on the list yet? Email [amnibro7@gmail.com](mailto:amnibro7@gmail.com?subject=Amni-Price%20beta) with the subject "Amni-Price beta" and the Google account you use for Play. |
+| **Google Play (closed beta)** | Testers join at [play.google.com/apps/testing/com.amniscient.price](https://play.google.com/apps/testing/com.amniscient.price). To join the tester list, email [amnibro7@gmail.com](mailto:amnibro7@gmail.com?subject=Amni-Price%20beta) with the subject "Amni-Price beta" and the Google account you use for Play. |
 | **F-Droid** | Submitted to the main F-Droid repo ([merge request !51308](https://gitlab.com/fdroid/fdroiddata/-/merge_requests/51308)). Until it's listed, the `-foss` APK on the [latest release](https://github.com/Amnibro/Amni-Price/releases/latest) is the identical build: it's [reproducible](https://f-droid.org/docs/Reproducible_Builds/), so F-Droid will ship the same developer-signed file and you won't need to reinstall. |
 
 Two builds exist: `play` (Google ML Kit OCR) and `fdroid` (Tesseract + ZXing, no Google code, also the `-foss` APK).
@@ -29,6 +23,9 @@ with one source or uninstall before switching.
 </p>
 
 ## Features
+
+<details>
+<summary>Scanning, store comparisons and price history</summary>
 
 **Scan**
 - **Live shelf-tag reading.** CameraX plus on-device OCR read price, name, size and barcode in real
@@ -96,6 +93,8 @@ trackers. Your prices and location never leave the phone unless you export them.
 limited to map images for the area you're viewing and, only when you tap Download in Settings →
 Community prices, the Open Prices tiles for your area (2° squares, about 200 km across) from GitHub.
 
+</details>
+
 ## Design
 
 Amni-Price uses the Amniscient identity: cool graphite and machined brass, the **Archivo**
@@ -137,6 +136,9 @@ trying every feature without going shopping. Before sending a change, run
 `./gradlew :app:testPlayDebugUnitTest :app:lintPlayDebug :app:lintFdroidDebug` locally. Clone with
 `git clone --recursive` (or run `git submodule update --init`): the `fdroid` build compiles Tesseract
 from the submodule and needs NDK 27.2.12479018.
+
+<details>
+<summary>Repository layout and extension points</summary>
 
 ## Project layout
 
@@ -184,6 +186,8 @@ app/src/main/java/com/amniscient/price/
 - Crowd-sourced prices on the map, so areas you haven't shopped show up too
 - Price-drop alerts for items on your list
 - Online listings via the share sheet
+
+</details>
 
 ## Contributing
 
