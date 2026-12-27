@@ -275,6 +275,8 @@ fun SettingsScreen(onBack: () -> Unit, onManageStores: () -> Unit) {
                     )
                 }
                 HorizontalDivider(color = Amni.palette.hairline)
+                val supportHost = androidx.compose.ui.platform.LocalContext.current
+                androidx.compose.material3.TextButton(onClick = { android.app.AlertDialog.Builder(supportHost).setTitle(com.amniscient.price.R.string.support_developer).setView(com.amniscient.price.R.layout.support_board).setPositiveButton(android.R.string.ok, null).show() }) { androidx.compose.material3.Text(supportHost.getString(com.amniscient.price.R.string.support_developer)) }
                 NavRow(Icons.Default.Public, "amni-scient.com", tr(R.string.s_made_by_amniscient_llc)) {
                     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://amni-scient.com")))
                 }

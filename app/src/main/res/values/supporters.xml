@@ -1,0 +1,4 @@
+<resources>
+<string name="supporter_title" translatable="false">Supporter leaderboard</string>
+<string name="supporter_thanks" formatted="false" translatable="false">"Thank you for keeping these apps free! The first approved public name will appear here."</string>
+</resources>

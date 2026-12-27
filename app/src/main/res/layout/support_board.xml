@@ -1,0 +1,11 @@
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="wrap_content" android:background="#131C2A">
+<LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="21dp">
+<TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Your support helps Anthony keep these apps free. You can contribute privately or ask to be thanked here." android:textSize="15sp" android:textColor="#E4ECF7" android:lineSpacingExtra="3dp"/>
+<TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="17dp" android:text="Support on Ko-fi" android:textColor="#E4ECF7" android:textSize="15sp" android:textStyle="bold"/>
+<TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="51dp" android:gravity="center_vertical" android:drawableStart="@drawable/ic_support_developer" android:drawablePadding="7dp" android:autoLink="web" android:linksClickable="true" android:text="https://ko-fi.com/amnibro" android:textSize="17sp" android:textColorLink="#59EAC5" android:textColor="#59EAC5"/>
+<View android:layout_width="match_parent" android:layout_height="1dp" android:layout_marginVertical="17dp" android:background="#37465A"/>
+<TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/supporter_title" android:textColor="#F2C078" android:textSize="19sp" android:textStyle="bold" android:accessibilityHeading="true"/>
+<TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="9dp" android:text="@string/supporter_thanks" android:lineSpacingExtra="4dp" android:textSize="15sp" android:textColor="#FFFFFF"/>
+<TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="19dp" android:text="To join, include “Credit me as” and a display name in your Ko-fi message. We rank by number of contributions. Ties share a rank. You can request removal through Ko-fi." android:textColor="#B8C7DA" android:textSize="13sp" android:lineSpacingExtra="3dp"/>
+</LinearLayout>
+</ScrollView>
