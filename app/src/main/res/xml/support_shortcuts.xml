@@ -1,0 +1,5 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="support_developer" android:icon="@drawable/ic_support_developer" android:shortcutShortLabel="@string/support_developer_short" android:shortcutLongLabel="@string/support_developer">
+        <intent android:action="android.intent.action.VIEW" android:data="https://amni-scient.com/#support-the-developer"/>
+    </shortcut>
+</shortcuts>
