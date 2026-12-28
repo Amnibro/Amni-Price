@@ -1,0 +1,74 @@
+import std;
+import os;
+var pool byte[>..] = [];
+var count int = 1;
+var methods byte[>..] = [];
+fn word(b byte[>..]&, v int) { b.push(((v >> 8) & 255) as! byte); b.push((v & 255) as! byte); }
+fn entry(tag byte, a int, b int) int {
+	let id = count; count += 1; pool.push(tag); word(pool,a); if b >= 0 { word(pool,b); } id
+}
+fn utf(s const byte[:]) int { let id = entry(1,s.len,-1); pool.append(s); id }
+fn cls(s const byte[:]) int { entry(7,utf(s),-1) }
+fn emit(code byte[>..]&, op byte, idx int) { code.push(op); word(code,idx); }
+fn member(c byte[>..]&, op byte, owner const byte[:], name const byte[:], sig const byte[:]) {
+	let pair = entry(12,utf(name),utf(sig));
+	emit(c,op,entry(if op < 0xb6 { 9 } else { 10 },cls(owner),pair));
+}
+fn constant(c byte[>..]&, s const byte[:]) { emit(c,0x13,entry(8,utf(s),-1)); }
+fn expect_value(c byte[>..]&, expected const byte[:], msg const byte[:]) {
+	member(c,0xb8,"java/lang/String","valueOf","(Ljava/lang/Object;)Ljava/lang/String;");
+	constant(c,expected);
+	member(c,0xb6,"java/lang/String","equals","(Ljava/lang/Object;)Z");
+	let branch = c.len; emit(c,0x9a,0);
+	emit(c,0xbb,cls("java/lang/AssertionError")); c.push(0x59); constant(c,msg);
+	member(c,0xb7,"java/lang/AssertionError","<init>","(Ljava/lang/Object;)V"); c.push(0xbf);
+	let width = c.len-branch; c[branch+1] = (width >> 8) as! byte; c[branch+2] = width as! byte;
+}
+fn parse_tag(c byte[>..]&, text const byte[:]) {
+	member(c,0xb2,"com/amniscient/price/domain/PriceParser","INSTANCE","Lcom/amniscient/price/domain/PriceParser;");
+	if text.len > 0 { constant(c,text); } else { c.push(0x2a); c.push(3); c.push(0x32); }
+	member(c,0xb6,"com/amniscient/price/domain/PriceParser","parseText","(Ljava/lang/String;)Lcom/amniscient/price/domain/ShelfTagResult;");
+}
+fn verify(c byte[>..]&, text const byte[:], cents const byte[:]) {
+	parse_tag(c,text);
+	member(c,0xb6,"com/amniscient/price/domain/ShelfTagResult","getPriceCents","()Ljava/lang/Long;");
+	expect_value(c,cents,text);
+}
+fn main() {
+	var c byte[>..] = [];
+	let id = cls("ShelfCheck"); let base = cls("java/lang/Object");
+	verify(c,"SAVE $4.99\nTomatoes\n$1.79 /ea","179");
+	verify(c,"Original Price $9.99\nNow $3.99","399");
+	verify(c,"WAS $8.49\nYogurt\n2 for $5","250");
+	verify(c,"Unit price $0.33 per fl oz","null");
+	verify(c,"$1.00 OFF","null");
+	verify(c,"Save $1.25","null");
+	verify(c,"12.50 oz","null");
+	verify(c,"12.50 oz\n$3.97","397");
+	verify(c,"$3.99 per each","399");
+	verify(c,"$0.37 / 100 ml","null");
+	verify(c,"$4.59 / pound","null");
+	verify(c,"SKU 1573.99","null");
+	verify(c,"Whole Milk\n1 gal\n$3.49/EA","349");
+	verify(c,"Bread\n$3,99","399");
+	verify(c,"$3 99","399");
+	verify(c,"3/$5.00","167");
+	verify(c,"89¢","89");
+	verify(c,"$399","399");
+	verify(c,"","449");
+	parse_tag(c,""); member(c,0xb6,"com/amniscient/price/domain/ShelfTagResult","getProductName","()Ljava/lang/String;"); expect_value(c,"CABOT SHARP CHEDDAR","Product name");
+	parse_tag(c,""); member(c,0xb6,"com/amniscient/price/domain/ShelfTagResult","getSizeText","()Ljava/lang/String;"); expect_value(c,"8 OZ","Package size");
+	member(c,0xb2,"com/amniscient/price/domain/Csv","INSTANCE","Lcom/amniscient/price/domain/Csv;");
+	c.push(0x2a); c.push(4); c.push(0x32);
+	member(c,0xb6,"com/amniscient/price/domain/Csv","read","(Ljava/lang/String;)Ljava/util/List;");
+	expect_value(c,"[[product, barcode, size, store, price, on_sale], [CABOT SHARP CHEDDAR, , 8 OZ, Sample Market, 4.49, true], [STRAWBERRY YOGURT, 041190000005, , Sample Market, 2.50, true]]","CSV round trip");
+	c.push(0xb1);
+	for v in [9,utf("main"),utf("([Ljava/lang/String;)V"),1,utf("Code"),0,c.len+12,7,1,0,c.len] { word(methods,v); }
+	methods.append(c[..]); word(methods,0); word(methods,0);
+	var result byte[>..] = [];
+	for v in [0xcafe,0xbabe,0,49,count] { word(result,v); }
+	result.append(pool[..]);
+	for v in [33,id,base,0,0,1] { word(result,v); }
+	result.append(methods[..]); word(result,0);
+	assert(write_file_atomic("../../build/ShelfCheck.class",result[..]));
+}

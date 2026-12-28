@@ -26,7 +26,7 @@ object PriceParser {
     private val amount = """(\d{1,4}(?:[.,]\d{2})?)"""
     private val multiBuyFor = Regex("""(?<!\d)(\d{1,2})\s*for\s*\$?\s*$amount(?!\d)""", opts)
     private val multiBuySlash = Regex("""(?<!\d)(\d{1,2})\s*/\s*\$\s*$amount(?!\d)""", opts)
-    private val decimal = Regex("""(?<![\d.,])\$?\s*(\d{1,4})\s?[.,]\s?(\d{2})(?![\d%])""")
+    private val decimal = Regex("""(?i)(?<![\d.,])\$?\s*(\d{1,4})\s?[.,]\s?(\d{2})(?!\d|\s*(?:%|(?:fl\.?\s*oz|g|kg|lbs?|oz|ounces?|pounds?|qt|gal|ml|l|ltr|count|ct|100\s*(?:g|ml))\b))""")
     private val dollarSpaceCents = Regex("""\$\s*(\d{1,3})\s+(\d{2})(?!\d)""")
     private val dollarWhole = Regex("""\$\s*(\d{1,4})(?![\d.,])""")
     private val bareSpaced = Regex("""^\s*(\d{1,2})\s+(\d{2})\s*$""")
@@ -36,7 +36,7 @@ object PriceParser {
     private val nameNoise = Regex("""\b(price|everyday|rewards?|you pay|with card|limit|guiding stars?|each|ea|per|retail|aisle|shelf)\b""", opts)
     private val cents = Regex("""(?<![\d.])(\d{1,2})\s*[¢c](?![a-z])""", opts)
     private val unitPriceHint = Regex(
-        """(\bper\b|/\s*(oz|lb|kg|g|ml|l|ct|each|ea|100\s?g|100\s?ml|fl\s?oz|qt|gal)\b|unit\s*price)""",
+        """(?:\bper\s+|/\s*)(?:fl\.?\s*oz|g|kg|lbs?|oz|ounces?|pounds?|qt|gal|ml|l|ltr|count|ct|100\s*(?:g|ml))\b|\bunit\s*price\b|\b(?:was|reg|regular|save|savings|coupon|discount|msrp|retail\s+value|compare\s+at|list\s+price|deposit|cash\s+back|rebate|sku|plu|upc|item\s+number|previously|original\s+price|without\s+card)\b(?=[^\d]*\d)|\bitem\s*#|\d\s*(?:off|cash\s+back)\b""",
         opts,
     )
     private val saleHint = Regex("""\b(sale|save|savings|special|deal|clearance|rollback|bogo|promo|\d+%\s*off)\b""", opts)

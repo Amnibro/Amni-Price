@@ -1,0 +1,236 @@
+use std
+into shelf.he
+lang he
+```he
+use std
+use os
+use math
+use regex
+use proc
+struct DlNet { w real[>..] = [], freq int[>..] = [], mode int = 0 }
+struct DlWords { ids int[>..] = [], q int = 0, first int = 0, key int = 0 }
+dl_init(n DlNet&, size int, mode int):
+	n.mode = mode; n.w.resize(size,0.0); n.freq.resize(32771,0)
+bk_hash(s const byte[:]) int:
+	h ~= 17
+	for c s: h = (h*131+c as int)&2147483647
+	h
+bk_words(s const byte[:]) byte[>..]:
+	out byte[>..] ~= []; out.push(' ')
+	for ch s:
+		c := lower(ch)
+		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c >= 128: out.push(c)
+		else if out[out.len-1] != ' ': out.push(' ')
+	if out[out.len-1] != ' ': out.push(' ')
+	out
+dl_words(s const byte[:]) DlWords:
+	v ~= DlWords{}; normal := bk_words(s); v.key = bk_hash(normal[..]); v.q = if contains(s,"?") { 1 } else { 0 }
+	for w words(normal[..]):
+		x := bk_hash(w)
+		if v.ids.len == 0: v.first = x
+		dup ~= false
+		for y v.ids: if y == x: dup = true; break
+		if !dup: v.ids.push(x)
+		if v.ids.len >= 21: break
+	v
+dl_id(x int, y int, lane int) int:
+	((x*7919+y*104729+lane*15731)&2147483647)%131071
+dl_cross(a const DlWords&, b const DlWords&, lane int, ids int[>..]&) int:
+	matches ~= 0
+	for x a.ids:
+		for y b.ids:
+			ids.push(dl_id(x,y,lane))
+			if x == y: matches += 1; ids.push(dl_id(x,0,lane+7))
+	ids.push(dl_id(a.first,b.first,lane+11))
+	ids.push(dl_id(a.q,b.q,lane+17))
+	ids.push(dl_id(a.ids.len/3,b.ids.len/3,lane+19))
+	ids.push(dl_id(min(matches,5),0,lane+23))
+	matches
+dl_features(p const DlWords&, a const DlWords&, b const DlWords&, ctx bool, ids int[>..]&) int:
+	ids.clear(); count := dl_cross(a,b,1,ids)
+	if ctx && p.ids.len > 0: dl_cross(p,b,2,ids)
+	count
+dl_dot(n const DlNet&, ids const int[:]) real:
+	total ~= 0.0
+	for x ids: total += n.w[x]
+	total/sqrt(max(1,ids.len) as real)
+dl_adjust(n DlNet&, acc real[>..]&, ids const int[:], delta real):
+	rate := delta/sqrt(max(1,ids.len) as real)
+	for i ids:
+		acc[i] += rate*rate
+		n.w[i] += 0.21*rate/sqrt(0.01+acc[i])
+struct Cue { name byte[>..] = [], keep int[>..] = [], skip int[>..] = [], accept bool = false, check bool = false }
+examples(rows Cue[>..]&, names const byte[:], accept bool, check bool = false):
+	for name split(names,'|'):
+		c ~= Cue{accept:accept,check:check}; c.name.append(name)
+		p := DlWords{}; a := dl_words(name); yes := dl_words("payable"); no := dl_words("exclude")
+		dl_features(p,a,yes,false,c.keep); dl_features(p,a,no,false,c.skip); rows.push(c)
+margin(n const DlNet&, c const Cue&) real: dl_dot(n,c.keep[..])-dl_dot(n,c.skip[..])
+train(exportData bool) DlNet:
+	rows Cue[>..] ~= []
+	examples(rows,"now|sale|sale price|you pay|special|today|our price|today only|clearance|rollback|current price|deal|your price|low price|member price|club price|price now|pay only|with card|each|per each|ea",true)
+	examples(rows,"was|reg|regular|regular price|reg price|save|you save|savings|total savings|coupon|discount|off|msrp|retail value|compare at|list price|unit price|per oz|per ounce|per pound|per lb|per kg|per ct|per 100 g|per ml|deposit|cash back|rebate|sku|plu|upc|item number|previously|original price|before|without card|price per oz|price per lb",false)
+	examples(rows,"now only|special sale|our sale price|your price today|clearance price|sale today|you pay now",true,true)
+	examples(rows,"was originally|regular retail|save today on coupon|per ounce price|unit price per oz|you save total|original retail price",false,true)
+	n ~= DlNet{}; dl_init(n,131071,0); acc real[>..] ~= []; acc.resize(n.w.len,0.0)
+	for epoch 0..37:
+		for c rows:
+			if c.check: continue
+			sign := if c.accept { 1.0 } else { -1.0 }
+			e := sign/(1.0+exp(min(37.0,sign*margin(n,c))))
+			dl_adjust(n,acc,c.keep[..],e); dl_adjust(n,acc,c.skip[..],-e)
+	out byte[>..] ~= []; skip byte[>..] ~= []; misses ~= 0
+	for c rows:
+		score := margin(n,c)
+		if (score > 0.0) != c.accept: print("miss ",c.name," ",score); misses += 1
+		out.append(str(c.name,"\t",round(100.0*score) as int,"\n"))
+		if score < 0.0 && !c.check && !contains(c.name[..],"per ") && !contains(c.name[..],"unit price") && !contains(c.name[..],"before") && !contains(c.name[..],"off") && !contains(c.name[..],"regular price") && !contains(c.name[..],"reg price") && !contains(c.name[..],"you save") && !contains(c.name[..],"total savings"):
+			if skip.len > 0: skip.push('|')
+			skip.append(replace(c.name[..]," ","\\s+")[..])
+	assert(misses == 0)
+	if exportData:
+		units := "(?:fl\\.?\\s*oz|g|kg|lbs?|oz|ounces?|pounds?|qt|gal|ml|l|ltr|count|ct|100\\s*(?:g|ml))\\b"
+		reject := str("(?:\\bper\\s+|/\\s*)",units,"|\\bunit\\s*price\\b|\\b(?:",skip,")\\b(?=[^\\d]*\\d)|\\bitem\\s*#|\\d\\s*(?:off|cash\\s+back)\\b")
+		amount := str("(?i)(?<![\\d.,])\\$?\\s*(\\d{1,4})\\s?[.,]\\s?(\\d{2})(?!\\d|\\s*(?:%|",units,"))")
+		if !is_dir("../../build"): assert(make_dir("../../build"))
+		assert(write_file_atomic("../../app/src/main/resources/adam-shelf.tsv",out[..]))
+		assert(write_file_atomic("../../build/shelf-filter.txt",reject[..]))
+		assert(write_file_atomic("../../build/shelf-decimal.txt",amount[..]))
+		source byte[>..] ~= []
+		assert(read_file("../../app/src/main/java/com/amniscient/price/domain/PriceParser.kt",source))
+		if !contains(source[..],reject[..]) || !contains(source[..],amount[..]): print("Android patterns differ from the generated shelf filters"); exit(1)
+		print(rows.len," shelf contexts verified")
+	n
+struct Tag { name byte[>..] = [], size byte[>..] = [], cents int = 0, score real = -1.0, sale bool = false, conflict bool = false }
+rank(n const DlNet&, s const byte[:]) real:
+	if trim(s).len == 0: return 0.0
+	set Cue[>..] ~= []; examples(set,s,true)
+	margin(n,set[0])
+letters(t const byte[:]) int:
+	count ~= 0
+	for ch t: if lower(ch) >= 'a' && lower(ch) <= 'z': count += 1
+	count
+number(s const byte[:]) int:
+	x ~= 0
+	for c s:
+		if c >= '0' && c <= '9': x = x*10+c as int-48
+		else if c == 'o' || c == 'O': x *= 10
+	x
+candidate(t Tag&, n const DlNet&, m regex::Captures, x byte[:], prefix regex::Regex&, unit regex::Regex&, first int&, last int&):
+	beforeText := x[last..m.slots[0]]; tailText := x[m.slots[1]..]; q := number(regex::group(m,1)); cash := regex::group(m,2).len > 0
+	dollars := regex::group(m,3); fract := regex::group(m,4); coin := regex::group(m,5).len > 0
+	w := number(dollars); total := if coin { w } else if fract.len > 0 { w*100+number(fract) } else if cash && dollars.len >= 3 && q == 0 { w } else { w*100 }
+	price := if q > 0 { (total+q/2)/q } else { total }
+	if cash || q > 0 || coin || fract.len > 0:
+		context ~= str("")
+		regex::each_match(prefix,beforeText) { start,end => context.clear(); context.append(beforeText[start..end]) }
+		marginval := rank(n,context[..])
+		reject := regex::count(unit,tailText) > 0 || marginval < -0.5 || (coin && w > 99) || ends_with(trim(beforeText),"-") || (q == 0 && regex::group(m,1).len > 0)
+		if price > 0 && price < 1000000 && !reject:
+			strength := (if cash || coin || q > 0 { 1.0 } else { 0.7 })+max(0.0,marginval)
+			if strength > t.score: t.cents = price; t.score = strength; t.conflict = false
+			else if strength == t.score && price != t.cents: t.conflict = true
+		first = min(first,m.slots[0]); last = m.slots[1]
+scan(n const DlNet&, raw const byte[:]) Tag:
+	t ~= Tag{}
+	prices ~= regex::compile_ignore_case("(?:(\\d{1,2})\\s*(?:for\\s*|/\\s*\\$))?(\\$?)\\s*(\\d{1,4})(?:[.,]\\s*([0-9o]{2})\\b|\\s*(¢|c\\b)|\\b)")
+	sizes ~= regex::compile_ignore_case("\\b\\d+(?:[.,]\\d+)?\\s*(?:fl\\.?\\s*oz|oz|lbs?|kg|g|gr|mg|ml|l|gal|qt|pt|ct|count|pk|pack)\\b")
+	unit ~= regex::compile_ignore_case("^\\s*(?:/|per\\b)?\\s*(?:fl\\.?\\s*oz|oz|ounces?|lbs?|pounds?|kg|g|ml|l|ct|gal|100\\s*(?:g|ml))\\b|^\\s*(?:off|back|savings?|discount|coupon|%)")
+	bad ~= regex::compile_ignore_case("\\b(?:sku|plu|upc|item|savings?|retail|save|sale|price|special|coupon|discount|now|was|regular|clearance|limit|deal|each|unit|you pay|size|with card|per|off|deposit|rollback|reg)\\b")
+	sale ~= regex::compile_ignore_case("\\b(?:sale|deal|special|clearance|rollback|save|now|you pay)\\b")
+	prefix ~= regex::compile_ignore_case("\\b(?:was|now|sale|regular|sale price|reg|reg price|save|discount|coupon|special|unit price|per oz|upc|sku|plu|you pay|compare at|original price|list price|previously|msrp|deposit|savings|without card|with card|rollback|clearance|price per lb|per pound|each|ea)\\b")
+	for line split(raw,'\n'):
+		s ~= str(trim(line)); x := s[..]
+		if x.len == 0: continue
+		if regex::count(sale,x) > 0: t.sale = true
+		a,b := regex::find(sizes,x)
+		if a >= 0 && t.size.len == 0 && (a == 0 || x[a-1] != '$') && !contains(x[..a],"/") && !contains(x[..a],"per "): t.size.append(x[a..b])
+		last ~= 0; first ~= x.len
+		regex::each_captures(prices,x) { m =>
+			candidate(t,n,m,x,prefix,unit,first,last)
+		}
+		name := trim(x[..first])
+		if letters(name) >= 3 && regex::count(bad,name) == 0 && letters(name) > letters(t.name[..]): t.name = str(name)
+	if t.conflict: t.cents = 0
+	t
+csv(s const byte[:]) byte[>..]:
+	o ~= str("\"")
+	if s.len > 0 && contains("=+-@",s[..1]): o.push(39)
+	for c s:
+		if c == '"': o.push('"')
+		o.push(c)
+	o.push('"'); o
+check(n const DlNet&, s const byte[:], expected int):
+	t := scan(n,s)
+	if t.cents != expected: print("Unexpected ",t.cents," for ",s); exit(1)
+dialog(argv const byte[:][:], input const byte[:] = "") byte[>..]:
+	empty const byte[:][0] := []
+	r := proc::capture(argv,"",empty,input,0)
+	if !r.ok || r.code != 0: return str("")
+	str(trim(r.stdout[..]))
+valid_code(code const byte[:]) bool:
+	if code.len != 8 && code.len != 12 && code.len != 13: return false
+	for c code: if c < '0' || c > '9': return false
+	true
+model_folder() byte[>..]:
+	root byte[>..] ~= []; resource_dir(root)
+	for loc [str(root,"/tessdata"),str("../../app/src/fdroid/assets/tessdata"),str("app/src/fdroid/assets/tessdata")]:
+		if file_exists(str(loc,"/eng.traineddata")[..]): return proc::realpath(loc[..])
+	str("")
+photo(n const DlNet&, file const byte[:], store const byte[:], folder const byte[:]) byte[>..]:
+	image := proc::realpath(file)
+	if image.len == 0 || is_dir(image[..]): return str("")
+	ocr := if folder.len > 0 { proc::capture_simple(["tesseract",image[..],"stdout","--psm","11","--tessdata-dir",folder]) } else { proc::capture_simple(["tesseract",image[..],"stdout","--psm","11"]) }
+	if !ocr.ok || ocr.code != 0: return str("")
+	t := scan(n,ocr.stdout[..])
+	if t.cents == 0 || t.name.len == 0: return str("")
+	codes := proc::capture_simple(["zbarimg","--quiet","--raw","--set","*.enable=0","--set","ean13.enable=1","--set","ean8.enable=1","--set","upca.enable=1",image[..]])
+	code := trim(codes.stdout[..])
+	if contains(code,"\n"): return str("")
+	barcode := if codes.ok && codes.code == 0 && valid_code(code) { code } else { "" }
+	str(csv(t.name[..]),",",csv(barcode),",",csv(t.size[..]),",",csv(store),",",t.cents/100,".",if t.cents%100 < 10 { "0" } else { "" },t.cents%100,",",t.sale,"\n")
+header := "product,barcode,size,store,price,on_sale\n"
+review(n const DlNet&, folder const byte[:]):
+	paths := dialog(["zenity","--file-selection","--title=Amni Price · Select shelf photos","--multiple","--separator=\n","--file-filter=Shelf photos | *.png *.jpg *.jpeg *.JPG *.webp *.PNG *.JPEG"])
+	if paths.len == 0: return
+	store := dialog(["zenity","--entry","--title=Amni Price · Store","--text=Which store are these shelf tags from?","--ok-label=Scan photos"])
+	if store.len == 0: return
+	output ~= str(header); missed ~= 0
+	for path split(paths[..],'\n'):
+		row := photo(n,path,store[..],folder)
+		if row.len == 0: missed += 1
+		else: output.append(row[..])
+	if missed > 0: dialog(["zenity","--warning","--title=Amni Price · Check shelf tags",str("--text=Skipped ",missed," photo(s) with unclear prices, missing names or multiple barcodes. Try one well-lit tag per photo.")[..]])
+	if output.len == header.len: return
+	edited := dialog(["zenity","--text-info","--editable","--title=Amni Price · Review and edit prices","--font=Monospace 13","--width=930","--height=410","--ok-label=Save CSV","--cancel-label=Discard"],output[..])
+	if edited.len <= header.len: return
+	if !starts_with(edited[..],header): dialog(["zenity","--error","--text=The column names changed. No file was saved."]); return
+	dest := dialog(["zenity","--file-selection","--title=Amni Price · Save a new import file","--save","--filename=Amni-Price.csv"])
+	if dest.len == 0: return
+	if file_exists(dest[..]) || !ends_with(dest[..],".csv") || !write_file_atomic(dest[..],str(edited,"\n")[..]): dialog(["zenity","--error","--text=Choose a new writable CSV filename ending in .csv. Nothing was saved."]); return
+	dialog(["zenity","--info","--title=Amni Price · Saved","--text=Import the CSV in Amni-Price from Settings."])
+selfcheck(n const DlNet&):
+	check(n,"CABOT SHARP CHEDDAR\n8 OZ\nNOW $4.49\nWAS $5.49 SAVE $1.00\nUnit price $0.56 per oz",449)
+	check(n,"Green Tea\nwas $3.99 NOW $2.99",299)
+	check(n,"Bakery Bread\nSAVE $3.00\n$2.79 /ea",279)
+	check(n,"Milk\n$3.9O",390)
+	check(n,"Oranges\n3/$5.00",167)
+	check(n,"Yogurt\n89¢",89)
+	check(n,"Yogurt\n2 for $5",250)
+	check(n,"Peas\n$4.99\n$2.99",0)
+	check(n,"Soda\n$1.00 off\n$0.33 per oz\n12.50 oz",0)
+	check(n,"Save $1.25\nWAS $4.99\nSKU 1212.33",0)
+main():
+	av := args(); exportData := av.len == 2 && av[1] == "--export"; n := train(exportData)
+	if exportData || (av.len == 2 && av[1] == "--check"): selfcheck(n); print("Shelf checks passed"); return
+	folder := model_folder()
+	if av.len == 1: review(n,folder[..]); return
+	if av.len < 3 || trim(av[1]).len == 0: write_stderr("Supply store and shelf photo paths\n"); exit(1)
+	write_stdout(header)
+	hits ~= 0
+	for file av[2..]:
+		row := photo(n,file,av[1],folder[..])
+		if row.len == 0: write_stderr(str("Review manually ",file,"\n")); continue
+		write_stdout(row[..]); hits += 1
+	if hits == 0: exit(1)
+```
