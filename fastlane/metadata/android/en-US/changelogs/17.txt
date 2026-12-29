@@ -1,0 +1,3 @@
+• Take a fresh shelf photo or draw a box around one tag in a gallery photo.
+• Review the suggested price, name and barcode before saving. Check any UPC calculated from printed digits against the package.
+• The scanner checks unclear prices again and clears the last item’s price when you move to a new tag.
