@@ -78,6 +78,7 @@ class ShelfReviewViewModel(
     var channel by mutableStateOf(session.channel)
 
     val fromScan = draft?.fromScan == true
+    val printedCode get() = draft?.printedCode == true && barcode == draft.barcode
     private val fixedProductId get() = draft?.takeIf { barcode.trim() == it.barcode }?.productId
     var name by mutableStateOf(draft?.productName.orEmpty())
     var barcode by mutableStateOf(draft?.barcode.orEmpty())
@@ -99,7 +100,7 @@ class ShelfReviewViewModel(
 
     init {
         // A known barcode fills in the name we saved last time.
-        if (name.isBlank() && barcode.isNotBlank()) {
+        if (name.isBlank() && barcode.isNotBlank() && !printedCode) {
             viewModelScope.launch {
                 val requested = barcode
                 repository.findByBarcode(requested)?.let { if (requested == barcode && name.isBlank()) onNameChange(it.name) }
@@ -219,6 +220,7 @@ fun ShelfReviewScreen(onDone: () -> Unit) {
                     modifier = Modifier.weight(1f),
                 )
             }
+            if (vm.printedCode) Text(tr(R.string.s_confirm_upc),style = MaterialTheme.typography.bodySmall)
             val quantity = UnitParser.parse(vm.size)
             val cents = vm.priceCents
             if (quantity != null && cents != null) {

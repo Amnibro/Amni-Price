@@ -157,6 +157,8 @@
     <string name="s_puts_the_store_on_the">Puts the store on the price map. Stays on this phone.</string>
     <string name="s_where_you_saw_it">Where you saw it</string>
     <string name="s_scan_tag">Scan tag</string>
+    <string name="s_one_tag" translatable="false">Drag a box around one tag. Include the product name, price and barcode.</string>
+    <string name="s_confirm_upc" translatable="false">UPC suggested from printed digits. Check it against the package.</string>
     <string name="s_receipt">Receipt</string>
     <string name="s_prices">Prices</string>
     <string name="s_cheapest_store">Cheapest store</string>

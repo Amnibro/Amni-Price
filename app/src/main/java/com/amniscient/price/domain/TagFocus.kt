@@ -15,6 +15,17 @@ object TagFocus {
         val tag = a?.let { b -> box.filter { abs((it.left + it.right) / 2f - ax) <= reach && abs(it.centerY - ay) <= b.height * 4f } } ?: box
         return Pick(tag, codes.filter { near(it.x, it.y, 0.45f, 0.38f) && abs(it.x - ax) <= reach * 1.3f }.minByOrNull { hypot(it.x - ax, it.y - ay) }?.value)
     }
+    private val printedUpc = Regex("""(?<!\d)(?:\d{7})?(\d)\s*[-–]\s*(\d{5})\s*[-–]\s*(\d{5})(?!\d|[-–]\d)""")
+    fun printedCodes(lines: List<OcrLine>) = lines.flatMap { line -> printedUpc.findAll(line.text).map {
+        val body = it.groupValues.drop(1).joinToString("")
+        val sum = body.indices.sumOf { i -> body[i].digitToInt() * (if (i%2 == 0) 3 else 1) }
+        body + (10-sum%10)%10
+    } }.distinct()
+    fun printedLabel(lines: List<OcrLine>): List<OcrLine> {
+        val code = lines.singleOrNull { it.height > 0 && printedUpc.containsMatchIn(it.text) } ?: return lines
+        val label = lines.filter { it.centerY <= code.bottom }
+        return label.takeIf { it.any { line -> PriceParser.hasPrice(line.text) } } ?: lines
+    }
     fun gtins(code: String): List<String> = code.filter(Char::isDigit).let { d -> (listOfNotNull(code, d.takeIf { it.length == 12 }?.let { "0$it" }, d.takeIf { it.length == 13 && it.startsWith('0') }?.drop(1)) + (upcE(d)?.let { listOf(it, "0$it") } ?: emptyList())).distinct() }
     fun upcE(d: String): String? {
         if (d.length != 8 || d[0] !in "01") return null

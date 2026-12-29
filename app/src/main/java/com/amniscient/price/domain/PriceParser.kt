@@ -33,7 +33,7 @@ object PriceParser {
     private val bareRun = Regex("""^\s*(\d{3,4})\s*$""")
     private val splitDollars = Regex("""^\s*\$?\s*(\d{1,2})\s*$""")
     private val splitCents = Regex("""^\s*(\d{2})\s*[¢c]?\s*$""", opts)
-    private val nameNoise = Regex("""\b(now|save|sale|special|deal|price|everyday|rewards?|you pay|with card|limit|guiding stars?|each|ea|per|retail|aisle|shelf)\b""", opts)
+    private val nameNoise = Regex("""\b(limited edition|gluten free|real savings|per quart|per pound|now|save|sale|special|deal|price|everyday|rewards?|you pay|with card|limit|guiding stars?|each|ea|per|retail|aisle|shelf)\b""", opts)
     private val cents = Regex("""(?<![\d.])(\d{1,2})\s*[¢c](?![a-z])""", opts)
     private val unitPriceHint = Regex(
         """(?:\bper\s+|/\s*)(?:fl\.?\s*oz|g|kg|lbs?|oz|ounces?|pounds?|qt|gal|ml|l|ltr|count|ct|100\s*(?:g|ml))\b|\bunit\s*price\b|\b(?:was|reg|regular|save|savings|coupon|discount|msrp|retail\s+value|compare\s+at|list\s+price|deposit|cash\s+back|rebate|sku|plu|upc|item\s+number|previously|original\s+price|without\s+card)\b(?=[^\d]*\d)|\bitem\s*#|\d\s*(?:off|cash\s+back)\b""",
@@ -75,7 +75,9 @@ object PriceParser {
         }.filter { it.cents in 1..999_999 }
 
         val offers = candidates.filterNot { it.isUnitPrice }
-        val best = offers.maxByOrNull { it.score }?.takeUnless { top -> offers.any { it.cents != top.cents && it.score == top.score } }
+        val repeated = offers.groupingBy { it.cents }.eachCount().filterValues { it > 1 }.keys.singleOrNull()
+        val eligible = if (repeated != null && offers.none { margin(it.line) > 0 }) offers.filter { it.cents == repeated } else offers
+        val best = eligible.maxByOrNull { it.score }?.takeUnless { top -> eligible.any { it.cents != top.cents && it.score == top.score } }
         val anchor = best?.let { b -> lines.firstOrNull { it.text == b.line } }
         val nearby = anchor?.let { a -> lines.filter { a.height <= 0 || kotlin.math.abs(it.centerY - a.centerY) <= a.height * 3.5f } } ?: lines
         val inline = anchor?.let { a -> inlineAmount.find(a.text)?.let { a.copy(text = a.text.take(it.range.first).trim()) } }
@@ -150,7 +152,7 @@ object PriceParser {
             .asSequence()
             .filter { it.text != priceLine }
             .filterNot { unitPriceHint.containsMatchIn(it.text) || noiseHint.containsMatchIn(it.text) || nameNoise.containsMatchIn(it.text) }
-            .filterNot { saleHint.matches(it.text.trim()) || barcodeStripes.matches(it.text.trim()) }
+            .filterNot { saleHint.matches(it.text.trim()) || barcodeStripes.matches(it.text.trim()) || candidatesIn(it.text).isNotEmpty() }
             .map { it to it.text.count(Char::isLetter) }
             .filter { (line, letters) -> letters >= 3 && letters.toFloat() / line.text.length > 0.5f }
             .maxByOrNull { (line, letters) -> (line.height.coerceAtLeast(1)) * 10 + letters }

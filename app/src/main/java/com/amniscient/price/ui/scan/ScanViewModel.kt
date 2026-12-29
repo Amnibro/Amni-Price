@@ -17,6 +17,7 @@ import com.amniscient.price.data.SettingsStore
 import com.amniscient.price.data.StoreEntity
 import com.amniscient.price.domain.Money
 import com.amniscient.price.domain.PriceParser
+import com.amniscient.price.domain.TagFocus
 import com.amniscient.price.domain.RegionalPrices
 import com.amniscient.price.domain.ReceiptParser
 import com.amniscient.price.domain.RowGrouper
@@ -96,16 +97,19 @@ class ScanViewModel(
     }
 
     private suspend fun readShelf(result: VisionResult, photo: Boolean, id: Long): Pair<ShelfDraft,ProductSummary?>? {
-        val (focus,tag) = withContext(Dispatchers.Default) { result.focused(photo).let { it to PriceParser.parse(it.lines) } }
+        val (focus,tag) = withContext(Dispatchers.Default) { result.focused(photo).let { it to (result.checked ?: PriceParser.parse(it.lines)) } }
         if (id != generation) return null
-        val code = focus.barcode.orEmpty()
+        val printed = if (photo) TagFocus.printedCodes(result.lines) else emptyList()
+        if (photo && (printed.size > 1 || result.codes.map { it.value }.distinct().size > 1)) return ShelfDraft() to null
+        val suggested = focus.barcode.isNullOrBlank() && printed.size == 1
+        val code = if (suggested) printed.single() else focus.barcode.orEmpty()
         val current = _state.value
         val same = !photo && code.isNotBlank() && code == current.live.barcode
         if (!photo && !same && current.live.barcode.isNotBlank()) _state.update { it.copy(live = ShelfDraft(),known = null,lastHere = null) }
-        val known = if (code.isBlank()) null else if (same) current.known else repository.summaryForBarcode(code)
+        val known = if (code.isBlank() || suggested) null else if (same) current.known else repository.summaryForBarcode(code)
         if (id != generation) return null
         val product = known?.product
-        val draft = ShelfDraft(product?.name ?: tag.productName.orEmpty(),code,tag.priceCents,product?.sizeText ?: tag.sizeText.orEmpty(),tag.onSale,photo,product?.id)
+        val draft = ShelfDraft(product?.name ?: tag.productName.orEmpty(),code,tag.priceCents,product?.sizeText ?: tag.sizeText.orEmpty(),tag.onSale,photo,product?.id,suggested)
         return draft to known
     }
     internal suspend fun onFrame(result: VisionResult, id: Long = generation) {

@@ -24,6 +24,7 @@ class VisionEngine(private val context: Context) {
     private val barcodeScanner by lazy { BarcodeScanning.getClient(BarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_UPC_A, Barcode.FORMAT_UPC_E, Barcode.FORMAT_EAN_13, Barcode.FORMAT_EAN_8, Barcode.FORMAT_CODE_128).build()) }
     suspend fun analyze(proxy: ImageProxy, withBarcode: Boolean = true): VisionResult = analyze(proxy.input(), withBarcode)
     suspend fun photo(proxy: ImageProxy, shelf: Boolean): VisionResult = analyze(withContext(Dispatchers.Default) { InputImage.fromBitmap(proxy.toBitmap(), proxy.imageInfo.rotationDegrees) }, shelf)
+    suspend fun shelfPhoto(bitmap: android.graphics.Bitmap): VisionResult = analyze(InputImage.fromBitmap(bitmap,0),true)
     suspend fun photo(uri: Uri, shelf: Boolean): VisionResult = analyze(withContext(Dispatchers.IO) { InputImage.fromFilePath(context, uri) }, shelf)
     private suspend fun analyze(image: InputImage, withBarcode: Boolean): VisionResult = coroutineScope {
         val text = async { textRecognizer.process(image).await() }

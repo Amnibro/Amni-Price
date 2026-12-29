@@ -12,6 +12,7 @@ data class ShelfDraft(
     val onSale: Boolean = false,
     val fromScan: Boolean = false,
     val productId: Long? = null,
+    val printedCode: Boolean = false,
 )
 
 /** Hands scan results between screens. */

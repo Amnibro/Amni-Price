@@ -136,12 +136,17 @@ scan(n const DlNet&, raw const byte[:]) Tag:
 	prices ~= regex::compile_ignore_case("(?:(\\d{1,2})\\s*(?:for\\s*|/\\s*\\$))?(\\$?)\\s*(\\d{1,4})(?:[.,]\\s*([0-9o]{2})\\b|\\s*(¢|c\\b)|\\b)")
 	sizes ~= regex::compile_ignore_case("\\b\\d+(?:[.,]\\d+)?\\s*(?:fl\\.?\\s*oz|oz|lbs?|kg|g|gr|mg|ml|l|gal|qt|pt|ct|count|pk|pack)\\b")
 	unit ~= regex::compile_ignore_case("^\\s*(?:/|per\\b)?\\s*(?:fl\\.?\\s*oz|oz|ounces?|lbs?|pounds?|kg|g|ml|l|ct|gal|100\\s*(?:g|ml))\\b|^\\s*(?:off|back|savings?|discount|coupon|%)")
-	bad ~= regex::compile_ignore_case("\\b(?:sku|plu|upc|item|savings?|retail|save|sale|price|special|coupon|discount|now|was|regular|clearance|limit|deal|each|unit|you pay|size|with card|per|off|deposit|rollback|reg)\\b")
+	bad ~= regex::compile_ignore_case("\\b(?:sku|plu|upc|item|savings?|retail|save|sale|price|special|coupon|discount|now|was|regular|clearance|limit|limited edition|gluten free|real savings|deal|each|unit|you pay|size|with card|per|off|deposit|rollback|reg)\\b")
 	sale ~= regex::compile_ignore_case("\\b(?:sale|deal|special|clearance|rollback|save|now|you pay)\\b")
 	prefix ~= regex::compile_ignore_case("\\b(?:was|now|sale|regular|sale price|reg|reg price|save|discount|coupon|special|unit price|per oz|upc|sku|plu|you pay|compare at|original price|list price|previously|msrp|deposit|savings|without card|with card|rollback|clearance|price per lb|per pound|each|ea)\\b")
+	printed ~= regex::compile("\\b(?:[0-9]{7})?[0-9]\\s*-\\s*[0-9]{5}\\s*-\\s*[0-9]{5}\\b")
+	text ~= str(raw); nonempty ~= 0
+	if regex::count(printed,text[..]) > 1: return t
 	for line split(raw,'\n'):
 		s ~= str(trim(line)); x := s[..]
 		if x.len == 0: continue
+		nonempty += 1
+		if nonempty > 27: return Tag{}
 		if regex::count(sale,x) > 0: t.sale = true
 		a,b := regex::find(sizes,x)
 		if a >= 0 && t.size.len == 0 && (a == 0 || x[a-1] != '$') && !contains(x[..a],"/") && !contains(x[..a],"per "): t.size.append(x[a..b])
@@ -218,10 +223,37 @@ selfcheck(n const DlNet&):
 	check(n,"Yogurt\n89¢",89)
 	check(n,"Yogurt\n2 for $5",250)
 	check(n,"Peas\n$4.99\n$2.99",0)
+	assert(scan(n,"LIMITED EDITION\nEveryday LOW PRICE\n$4").name.len == 0)
+	assert(printed_candidate("1-86852-00082")[..] == "1-86852-00082-2")
+	check(n,"MANGO\n1-86852-00082\n0-74570-44400\n$5.49",0)
 	check(n,"Soda\n$1.00 off\n$0.33 per oz\n12.50 oz",0)
 	check(n,"Save $1.25\nWAS $4.99\nSKU 1212.33",0)
+printed_candidate(label const byte[:]) byte[>..]:
+	o byte[>..] ~= []; sum ~= 0; count ~= 0
+	if label.len != 13 || label[1] != '-' || label[7] != '-': return o
+	for c label:
+		if c == '-': continue
+		if c < '0' || c > '9': return o
+		sum += (c as int-48)*(if count%2 == 0 { 3 } else { 1 }); count += 1
+	if count == 11: o.append(str(label,"-",(10-sum%10)%10))
+	o
+review_labels(path const byte[:]):
+	lines byte[>..] ~= []
+	if !read_file(path,lines): write_stderr("Cannot read labels\n"); exit(1)
+	out ~= str("photo,position,product,size,shelf_price_usd,printed_number,upc_a_candidate_unverified\n")
+	format ~= regex::compile("^[1-9][0-9]*\\|[^|]*\\|[^|]+\\|[^|]*\\|[0-9]{1,4}\\.[0-9]{2}\\|[^|]*$")
+	row ~= 0
+	for line split(trim(lines[..]),'\n'):
+		row += 1; data ~= str(trim(line))
+		if regex::count(format,data[..]) != 1: write_stderr(str("Check label row ",row,"\n")); exit(1)
+		cols := split(data[..],'|'); code := printed_candidate(cols[5])
+		if cols[5].len > 0 && code.len == 0: write_stderr(str("Check printed number on row ",row,"\n")); exit(1)
+		out.append(str(cols[0],",",csv(cols[1]),",",csv(cols[2]),",",csv(cols[3]),",",cols[4],",",csv(cols[5]),",",csv(code[..]),"\n"))
+	write_stdout(out[..])
 main():
-	av := args(); exportData := av.len == 2 && av[1] == "--export"; n := train(exportData)
+	av := args()
+	if av.len == 3 && av[1] == "--review-labels": review_labels(av[2]); return
+	exportData := av.len == 2 && av[1] == "--export"; n := train(exportData)
 	if exportData || (av.len == 2 && av[1] == "--check"): selfcheck(n); print("Shelf checks passed"); return
 	folder := model_folder()
 	if av.len == 1: review(n,folder[..]); return

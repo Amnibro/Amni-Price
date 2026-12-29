@@ -1,8 +1,31 @@
 package com.amniscient.price.ui.scan
 
 import com.amniscient.price.R
+import com.amniscient.price.scan.checkedShelf
 import com.amniscient.price.tr
 import android.Manifest
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
+import android.net.Uri
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.drag
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
@@ -124,12 +147,19 @@ fun ScanScreen(
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { hasCamera = it }
     LaunchedEffect(Unit) { if (!hasCamera) permission.launch(Manifest.permission.CAMERA) }
 
+    var selection by remember { mutableStateOf<Pair<Long,Uri>?>(null) }
     val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) {
-            vm.beginPhoto()?.let { id -> vm.processPhoto(id,{ engine,shelf -> engine.photo(uri,shelf) },onShelfCaptured,onReceiptCaptured) }
+        if (uri != null) vm.beginPhoto()?.let { id ->
+            if (state.mode == ScanMode.SHELF) selection = id to uri
+            else vm.processPhoto(id,{ engine,shelf -> engine.photo(uri,shelf) },onShelfCaptured,onReceiptCaptured)
         }
     }
-
+    selection?.let { (id,uri) ->
+        ShelfSelection(uri,{ selection = null; vm.clearLive() },{ selection = null; vm.photoFailed(id,it) }) { source,rect ->
+            selection = null
+            vm.processPhoto(id,{ engine,_ -> engine.checkedShelf(withContext(Dispatchers.Default) { selectedTag(source,rect) }) },onShelfCaptured,onReceiptCaptured)
+        }
+    }
     val imageCapture = remember {
         ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY).build()
     }
@@ -294,6 +324,74 @@ fun ScanScreen(
     }
 }
 
+private fun loadShelf(context: Context, uri: Uri): Bitmap {
+    val resolver = context.contentResolver
+    val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it,null,opts) }
+    require(opts.outWidth > 0 && opts.outHeight > 0)
+    while (opts.outWidth.toLong() * opts.outHeight / opts.inSampleSize.coerceAtLeast(1) / opts.inSampleSize.coerceAtLeast(1) > 14_000_000L) opts.inSampleSize = opts.inSampleSize.coerceAtLeast(1) * 2
+    opts.inJustDecodeBounds = false
+    val rotation = runCatching { resolver.openInputStream(uri)?.use { ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION,1) } }.getOrNull()
+    val degrees = when (rotation) { ExifInterface.ORIENTATION_ROTATE_90 -> 90f; ExifInterface.ORIENTATION_ROTATE_180 -> 180f; ExifInterface.ORIENTATION_ROTATE_270 -> 270f; else -> 0f }
+    val image = requireNotNull(resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it,null,opts) })
+    return if (degrees == 0f) image else Bitmap.createBitmap(image,0,0,image.width,image.height,Matrix().apply { postRotate(degrees) },true)
+}
+internal fun selectedTag(image: Bitmap, area: Rect?): Bitmap {
+    val box = area ?: Rect(0f,0f,1f,1f)
+    val x = (image.width*box.left).roundToInt().coerceIn(0,image.width-1)
+    val y = (image.height*box.top).roundToInt().coerceIn(0,image.height-1)
+    val w = ((image.width*box.right).roundToInt()-x).coerceIn(1,image.width-x)
+    val h = ((image.height*box.bottom).roundToInt()-y).coerceIn(1,image.height-y)
+    val scale = (1450f / maxOf(w,h)).coerceAtMost(4f)
+    return Bitmap.createBitmap(image,x,y,w,h,Matrix().apply { postScale(scale,scale) },true)
+}
+@Composable
+private fun ShelfSelection(uri: Uri, cancel: () -> Unit, failed: (Exception) -> Unit, scan: (Bitmap,Rect?) -> Unit) {
+    val context = LocalContext.current
+    var image by remember(uri) { mutableStateOf<Bitmap?>(null) }
+    var area by remember(uri) { mutableStateOf<Rect?>(null) }
+    LaunchedEffect(uri) {
+        try { image = withContext(Dispatchers.IO) { loadShelf(context,uri) } }
+        catch (e: CancellationException) { throw e } catch (e: Exception) { failed(e) }
+    }
+    Dialog(onDismissRequest = cancel,properties = DialogProperties(usePlatformDefaultWidth = false,decorFitsSystemWindows = false)) {
+        Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).systemBarsPadding().padding(14.dp),verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.SpaceBetween) {
+                OutlinedButton(onClick = cancel) { Text(tr(R.string.s_cancel)) }
+                if (area != null) IconButton(onClick = { area = null }) { Icon(Icons.Default.Close,tr(R.string.s_clear),tint = MaterialTheme.colorScheme.onSurface) }
+                Button(onClick = { image?.let { scan(it,area) } },enabled = image != null && area?.let { it.width > 0.025f && it.height > 0.025f } != false) { Text(tr(R.string.s_scan_tag)) }
+            }
+            Text(tr(R.string.s_one_tag),color = MaterialTheme.colorScheme.onSurface,style = MaterialTheme.typography.bodyLarge)
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().background(Color.Black),contentAlignment = Alignment.Center) {
+                val bitmap = image
+                if (bitmap == null) CircularProgressIndicator() else {
+                    val ratio = bitmap.width.toFloat()/bitmap.height
+                    Box(Modifier.width(minOf(maxWidth,maxHeight*ratio)).aspectRatio(ratio).pointerInput(bitmap) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown()
+                            val start = down.position
+                            if (!drag(down.id) { change ->
+                                change.consume()
+                                val end = change.position
+                                val left = (minOf(start.x,end.x)/size.width).coerceIn(0f,1f)
+                                val top = (minOf(start.y,end.y)/size.height).coerceIn(0f,1f)
+                                area = Rect(left,top,(maxOf(start.x,end.x)/size.width).coerceIn(0f,1f),(maxOf(start.y,end.y)/size.height).coerceIn(0f,1f))
+                            }) area = null
+                        }
+                    }) {
+                        Image(bitmap.asImageBitmap(),tr(R.string.s_shelf_tag),Modifier.fillMaxSize(),contentScale = ContentScale.FillBounds)
+                        val highlight = MaterialTheme.colorScheme.primaryContainer
+                        area?.let { rect -> Canvas(Modifier.fillMaxSize()) {
+                            val box = Rect(rect.left*size.width,rect.top*size.height,rect.right*size.width,rect.bottom*size.height)
+                            drawRect(Color.Black,box.topLeft,box.size,style = Stroke(5.dp.toPx()))
+                            drawRect(highlight,box.topLeft,box.size,style = Stroke(3.dp.toPx()))
+                        } }
+                    }
+                }
+            }
+        }
+    }
+}
 private fun takePhoto(context: Context, imageCapture: ImageCapture, vm: ScanViewModel, onShelf: () -> Unit, onReceipt: () -> Unit) {
     val id = vm.beginPhoto() ?: return
     try {

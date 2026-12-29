@@ -28,6 +28,7 @@ class VisionEngine(private val context: Context) {
     private val hints = mapOf(DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.UPC_A, BarcodeFormat.UPC_E, BarcodeFormat.EAN_13, BarcodeFormat.EAN_8, BarcodeFormat.CODE_128), DecodeHintType.TRY_HARDER to true)
     suspend fun analyze(proxy: ImageProxy, withBarcode: Boolean = true): VisionResult = analyze(withContext(Dispatchers.Default) { proxy.upright(LIVE_MAX) }, withBarcode)
     suspend fun photo(proxy: ImageProxy, shelf: Boolean): VisionResult = photo(withContext(Dispatchers.Default) { proxy.upright(STILL_MAX).fit(STILL_MAX) }, shelf)
+    suspend fun shelfPhoto(bitmap: Bitmap): VisionResult = analyze(bitmap,true)
     suspend fun photo(uri: Uri, shelf: Boolean): VisionResult = photo(withContext(Dispatchers.IO) { decode(uri) }, shelf)
     private suspend fun photo(bitmap: Bitmap, shelf: Boolean): VisionResult = if (shelf) analyze(bitmap, true) else VisionResult(ocr(binarize(bitmap), TessBaseAPI.PageSegMode.PSM_SINGLE_BLOCK))
     private suspend fun analyze(b: Bitmap, withBarcode: Boolean): VisionResult = coroutineScope {
