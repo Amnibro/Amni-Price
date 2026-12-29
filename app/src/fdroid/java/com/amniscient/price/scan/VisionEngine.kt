@@ -26,9 +26,14 @@ class VisionEngine(private val context: Context) {
     private val lock = Mutex()
     private val tess by lazy { TessBaseAPI().apply { check(init(dataDir().absolutePath, "eng", TessBaseAPI.OEM_LSTM_ONLY)) { "OCR model missing" }; setVariable("user_defined_dpi", "300") } }
     private val hints = mapOf(DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.UPC_A, BarcodeFormat.UPC_E, BarcodeFormat.EAN_13, BarcodeFormat.EAN_8, BarcodeFormat.CODE_128), DecodeHintType.TRY_HARDER to true)
-    suspend fun analyze(proxy: ImageProxy, withBarcode: Boolean = true): VisionResult = coroutineScope { val b = proxy.upright(LIVE_MAX); val code = async(Dispatchers.Default) { if (withBarcode) barcode(b) else null }; VisionResult(ocr(b, TessBaseAPI.PageSegMode.PSM_SPARSE_TEXT), listOfNotNull(code.await()), b.width, b.height) }
-    suspend fun readText(proxy: ImageProxy): List<OcrLine> = ocr(binarize(proxy.upright(STILL_MAX).fit(STILL_MAX)), TessBaseAPI.PageSegMode.PSM_SINGLE_BLOCK)
-    suspend fun readText(uri: Uri): List<OcrLine> = ocr(binarize(withContext(Dispatchers.IO) { decode(uri) }), TessBaseAPI.PageSegMode.PSM_SINGLE_BLOCK)
+    suspend fun analyze(proxy: ImageProxy, withBarcode: Boolean = true): VisionResult = analyze(withContext(Dispatchers.Default) { proxy.upright(LIVE_MAX) }, withBarcode)
+    suspend fun photo(proxy: ImageProxy, shelf: Boolean): VisionResult = photo(withContext(Dispatchers.Default) { proxy.upright(STILL_MAX).fit(STILL_MAX) }, shelf)
+    suspend fun photo(uri: Uri, shelf: Boolean): VisionResult = photo(withContext(Dispatchers.IO) { decode(uri) }, shelf)
+    private suspend fun photo(bitmap: Bitmap, shelf: Boolean): VisionResult = if (shelf) analyze(bitmap, true) else VisionResult(ocr(binarize(bitmap), TessBaseAPI.PageSegMode.PSM_SINGLE_BLOCK))
+    private suspend fun analyze(b: Bitmap, withBarcode: Boolean): VisionResult = coroutineScope {
+        val code = async(Dispatchers.Default) { if (withBarcode) barcode(b) else null }
+        VisionResult(ocr(b, TessBaseAPI.PageSegMode.PSM_SPARSE_TEXT), listOfNotNull(code.await()), b.width, b.height)
+    }
     private suspend fun binarize(src: Bitmap, offset: Double = 0.08): Bitmap = withContext(Dispatchers.Default) {
         val w = src.width; val h = src.height; val r = maxOf(8, maxOf(w, h) / 80)
         val px = IntArray(w * h).also { src.getPixels(it, 0, w, 0, 0, w, h) }

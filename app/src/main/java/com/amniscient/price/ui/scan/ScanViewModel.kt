@@ -7,7 +7,7 @@ import androidx.camera.core.ImageAnalysis
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.amniscient.price.data.LocationService
-import com.amniscient.price.domain.OcrLine
+import kotlinx.coroutines.CancellationException
 import com.amniscient.price.data.PriceEntity
 import com.amniscient.price.data.PriceInput
 import com.amniscient.price.data.PriceRepository
@@ -24,6 +24,8 @@ import com.amniscient.price.scan.ScanSession
 import com.amniscient.price.scan.ShelfDraft
 import com.amniscient.price.scan.VisionEngine
 import com.amniscient.price.scan.VisionResult
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -68,30 +70,23 @@ class ScanViewModel(
 
     private val busy = AtomicBoolean(false)
     @Volatile private var lastFrameAt = 0L
-    private var lastPrice: Long? = null
-
-    /** Live analysis of camera frames in shelf mode, throttled so the UI stays smooth. */
+    @Volatile private var generation = 0L
     val analyzer = ImageAnalysis.Analyzer { proxy ->
+        val id = generation
         val now = SystemClock.elapsedRealtime()
-        if (_state.value.mode != ScanMode.SHELF || now - lastFrameAt < FRAME_INTERVAL_MS ||
-            !busy.compareAndSet(false, true)
-        ) {
+        if (_state.value.mode != ScanMode.SHELF || _state.value.processing || now - lastFrameAt < FRAME_INTERVAL_MS || !busy.compareAndSet(false,true)) {
             proxy.close()
             return@Analyzer
         }
         lastFrameAt = now
         viewModelScope.launch {
             try {
-                onFrame(vision.analyze(proxy))
-            } catch (_: Exception) {
-                // A dropped frame is fine; the next one will be analyzed.
-            } finally {
-                proxy.close()
-                busy.set(false)
+                if (id == generation) onFrame(vision.analyze(proxy),id)
+            } catch (e: CancellationException) { throw e } catch (_: Exception) {
+                if (id == generation) clearLive()
             }
-        }
+        }.invokeOnCompletion { proxy.close(); busy.set(false) }
     }
-
     /** Applies a pending "open in receipt mode" request from another screen. */
     fun consumeModeRequest() {
         if (session.requestReceiptMode) {
@@ -100,66 +95,46 @@ class ScanViewModel(
         }
     }
 
-    private suspend fun onFrame(result: VisionResult) {
-        val focus = result.focused()
-        val tag = PriceParser.parse(focus.lines)
-        val previous = _state.value.live
-        val newBarcode = focus.barcode?.takeIf { it != previous.barcode }
-        val price = tag.priceCents?.takeIf { it == lastPrice || previous.priceCents == null || it == previous.priceCents }
-        lastPrice = tag.priceCents
-        val newTag = newBarcode == null && price != null && previous.priceCents != null && price != previous.priceCents
-        val sameCode = focus.barcode != null && focus.barcode == previous.barcode
-        var live = when {
-            newBarcode != null -> if (previous.barcode.isBlank()) previous.copy(barcode = newBarcode, productId = null) else ShelfDraft(barcode = newBarcode)
-            newTag -> if (sameCode) ShelfDraft(barcode = previous.barcode, productId = previous.productId) else ShelfDraft()
-            else -> previous
-        }
-        live = live.copy(
-            productName = tag.productName?.takeIf { price != null || live.productName.isBlank() } ?: live.productName,
-            priceCents = price ?: live.priceCents,
-            sizeText = tag.sizeText ?: live.sizeText,
-            onSale = live.onSale || tag.onSale,
-        )
-        val drop = newBarcode != null || (newTag && !sameCode)
-        var known = if (drop) null else _state.value.known
-        var lastHere = if (drop) null else _state.value.lastHere
-        if (newBarcode != null) {
-            known = repository.summaryForBarcode(newBarcode)
-            lastHere = known?.let { k -> currentStoreId.value?.let { repository.lastPriceAt(k.product.id, it) } }
-        }
-        if (known != null) {
-            live = live.copy(
-                productName = known.product.name,
-                sizeText = known.product.sizeText ?: live.sizeText,
-                productId = known.product.id,
-            )
-        }
-        val newDetection = newBarcode != null || newTag || (previous.priceCents == null && live.priceCents != null)
-        _state.update {
-            it.copy(
-                live = live,
-                known = known,
-                lastHere = lastHere,
-                detectionTick = if (newDetection) it.detectionTick + 1 else it.detectionTick,
-            )
-        }
+    private suspend fun readShelf(result: VisionResult, photo: Boolean, id: Long): Pair<ShelfDraft,ProductSummary?>? {
+        val (focus,tag) = withContext(Dispatchers.Default) { result.focused(photo).let { it to PriceParser.parse(it.lines) } }
+        if (id != generation) return null
+        val code = focus.barcode.orEmpty()
+        val current = _state.value
+        val same = !photo && code.isNotBlank() && code == current.live.barcode
+        if (!photo && !same && current.live.barcode.isNotBlank()) _state.update { it.copy(live = ShelfDraft(),known = null,lastHere = null) }
+        val known = if (code.isBlank()) null else if (same) current.known else repository.summaryForBarcode(code)
+        if (id != generation) return null
+        val product = known?.product
+        val draft = ShelfDraft(product?.name ?: tag.productName.orEmpty(),code,tag.priceCents,product?.sizeText ?: tag.sizeText.orEmpty(),tag.onSale,photo,product?.id)
+        return draft to known
     }
-
-    fun setMode(mode: ScanMode) = _state.update { it.copy(mode = mode, message = null) }
-
-    fun clearLive() { lastPrice = null; _state.update { it.copy(live = ShelfDraft(), known = null, lastHere = null) } }
-
+    internal suspend fun onFrame(result: VisionResult, id: Long = generation) {
+        if (id != generation || _state.value.processing || _state.value.mode != ScanMode.SHELF) return
+        val before = _state.value
+        val store = currentStoreId.value
+        val (live,known) = readShelf(result,false,id) ?: return
+        val last = if (known == null || store == null) null else if (known == before.known) before.lastHere else repository.lastPriceAt(known.product.id,store)
+        if (id != generation || store != currentStoreId.value) return
+        val changed = (live.barcode.isNotBlank() && live.barcode != before.live.barcode) || (live.priceCents != null && live.priceCents != before.live.priceCents)
+        _state.update { it.copy(live = live,known = known,lastHere = last,detectionTick = it.detectionTick + if (changed) 1 else 0) }
+    }
+    fun setMode(mode: ScanMode) {
+        if (mode == _state.value.mode) return
+        clearLive()
+        _state.update { it.copy(mode = mode,message = null) }
+    }
+    fun clearLive() {
+        generation++
+        _state.update { it.copy(live = ShelfDraft(),known = null,lastHere = null,processing = false) }
+    }
     fun selectStore(id: Long) {
+        if (currentStoreId.value != id) clearLive()
         settings.setCurrentStore(id)
-        // Re-evaluate "since last visit" for the new store.
-        val productId = _state.value.known?.product?.id ?: return
-        viewModelScope.launch { _state.update { it.copy(lastHere = repository.lastPriceAt(productId, id)) } }
     }
-
     fun addStore(name: String, branch: String?, pinHere: Boolean) {
         viewModelScope.launch {
             val pin = if (pinHere) location.hereWithRegion() else null
-            settings.setCurrentStore(repository.addStore(name, branch, pin?.first, pin?.second))
+            selectStore(repository.addStore(name, branch, pin?.first, pin?.second))
         }
     }
 
@@ -184,24 +159,23 @@ class ScanViewModel(
 
     fun dismissMessage() = _state.update { it.copy(message = null) }
 
-    /** Opens the review screen pre-filled with what the camera currently sees. */
-    fun captureShelf() {
-        session.pendingShelf = _state.value.live.copy(fromScan = true)
+    fun editLive(draft: ShelfDraft, onReady: () -> Unit) {
+        if (_state.value.processing || _state.value.live != draft) return
+        session.pendingShelf = draft.copy(fromScan = true)
         clearLive()
+        onReady()
     }
-
     fun canQuickSave(state: ScanUiState, storeId: Long?): Boolean =
-        state.live.priceCents != null && state.live.productName.isNotBlank() && storeId != null
+        state.mode == ScanMode.SHELF && !state.processing && state.live.priceCents != null && state.live.productName.isNotBlank() && storeId != null
 
     /** One-tap save straight from the camera when everything was detected. */
-    fun quickSave() {
-        val live = _state.value.live
+    fun quickSave(live: ShelfDraft) {
+        if (_state.value.live != live || !canQuickSave(_state.value,currentStoreId.value)) return
         val storeId = currentStoreId.value ?: return
         val price = live.priceCents ?: return
-        if (live.productName.isBlank()) return
+        clearLive()
         viewModelScope.launch {
             if (repository.isRecentDuplicate(live.productName, live.barcode, storeId, price)) {
-                clearLive()
                 _state.update { it.copy(message = tr(R.string.s_already_saved_x_at_this, live.productName)) }
                 return@launch
             }
@@ -219,7 +193,6 @@ class ScanViewModel(
             )
             _state.update {
                 it.copy(
-                    live = ShelfDraft(), known = null, lastHere = null,
                     savedThisSession = it.savedThisSession + 1,
                     message = tr(R.string.s_saved_x_x, live.productName, Money.format(price)),
                 )
@@ -227,30 +200,47 @@ class ScanViewModel(
         }
     }
 
-    /** Full OCR on a still photo of a receipt (from the camera or the gallery). */
-    fun processReceipt(read: suspend (VisionEngine) -> List<OcrLine>, onReady: () -> Unit, onFinally: () -> Unit = {}) {
-        _state.update { it.copy(processing = true, message = null) }
+    fun beginPhoto(): Long? {
+        if (_state.value.processing) return null
+        clearLive()
+        _state.update { it.copy(processing = true,message = null) }
+        return generation
+    }
+    fun photoFailed(id: Long, error: Throwable) {
+        if (generation != id) return
+        clearLive()
+        _state.update { it.copy(message = tr(R.string.s_couldn_t_read_that_image,error.message.orEmpty())) }
+    }
+    fun processPhoto(id: Long, read: suspend (VisionEngine,Boolean) -> VisionResult, onShelf: () -> Unit, onReceipt: () -> Unit, release: () -> Unit = {}) {
+        if (id != generation || !_state.value.processing) { release(); return }
+        val mode = _state.value.mode
         viewModelScope.launch {
             try {
-                val rows = RowGrouper.group(read(vision))
-                val menu = _state.value.mode == ScanMode.MENU
-                val receipt = if (menu) com.amniscient.price.domain.MenuParser.parse(rows) else ReceiptParser.parse(rows)
-                if (receipt.items.isEmpty()) {
-                    _state.update { it.copy(message = if (menu) tr(R.string.s_no_prices_found_get_the) else tr(R.string.s_no_items_found_flatten_the)) }
+                val result = read(vision,mode == ScanMode.SHELF)
+                if (id != generation) return@launch
+                if (mode == ScanMode.SHELF) {
+                    val draft = readShelf(result,true,id)?.first ?: return@launch
+                    if (draft.priceCents == null && draft.barcode.isBlank()) {
+                        _state.update { it.copy(message = tr(R.string.s_no_prices_found_get_the)) }
+                    } else {
+                        session.pendingShelf = draft
+                        onShelf()
+                    }
                 } else {
-                    session.pendingReceipt = receipt
-                    session.pendingIsMenu = menu
-                    onReady()
+                    val rows = RowGrouper.group(result.lines)
+                    val menu = mode == ScanMode.MENU
+                    val receipt = if (menu) com.amniscient.price.domain.MenuParser.parse(rows) else ReceiptParser.parse(rows)
+                    if (receipt.items.isEmpty()) _state.update { it.copy(message = tr(if (menu) R.string.s_no_prices_found_get_the else R.string.s_no_items_found_flatten_the)) }
+                    else {
+                        session.pendingReceipt = receipt
+                        session.pendingIsMenu = menu
+                        onReceipt()
+                    }
                 }
-            } catch (e: Exception) {
-                _state.update { it.copy(message = tr(R.string.s_couldn_t_read_that_image, e.message)) }
-            } finally {
-                onFinally()
-                _state.update { it.copy(processing = false) }
-            }
-        }
+            } catch (e: CancellationException) { throw e } catch (e: Exception) { photoFailed(id,e) }
+            finally { if (id == generation) clearLive() }
+        }.invokeOnCompletion { release() }
     }
-
     private companion object {
         const val FRAME_INTERVAL_MS = 350L
         const val NEARBY_METERS = 250.0

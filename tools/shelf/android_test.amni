@@ -55,7 +55,15 @@ fn main() {
 	verify(c,"3/$5.00","167");
 	verify(c,"89¢","89");
 	verify(c,"$399","399");
+	verify(c,"WAS $5.99 NOW $2.99","299");
+	verify(c,"Tomatoes\n$4.19\nSALE $3.49","349");
+	verify(c,"Whole Milk\n$3.9O","390");
+	verify(c,"Soda\n$3.49\n$2.99","null");
+	verify(c,"Cereal\nSAVE $1.20\n$3.99 /ea","399");
+	verify(c,"$0.33 PER OZ\n$4.75","475");
+	verify(c,"Syrup\n$3.00\n$1.00 coupon","300");
 	verify(c,"","449");
+	parse_tag(c,"Apple Juice $2.79"); member(c,0xb6,"com/amniscient/price/domain/ShelfTagResult","getProductName","()Ljava/lang/String;"); expect_value(c,"Apple Juice","Inline product");
 	parse_tag(c,""); member(c,0xb6,"com/amniscient/price/domain/ShelfTagResult","getProductName","()Ljava/lang/String;"); expect_value(c,"CABOT SHARP CHEDDAR","Product name");
 	parse_tag(c,""); member(c,0xb6,"com/amniscient/price/domain/ShelfTagResult","getSizeText","()Ljava/lang/String;"); expect_value(c,"8 OZ","Package size");
 	member(c,0xb2,"com/amniscient/price/domain/Csv","INSTANCE","Lcom/amniscient/price/domain/Csv;");

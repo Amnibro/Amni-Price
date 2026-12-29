@@ -9,7 +9,7 @@ object TagFocus {
         val cx = w / 2f; val cy = h / 2f
         val near = { x: Float, y: Float, fx: Float, fy: Float -> abs(x - cx) <= w * fx && abs(y - cy) <= h * fy }
         val box = lines.filter { near((it.left + it.right) / 2f, it.centerY, 0.4f, 0.28f) }
-        val a = box.filter { it.height > 0 && PriceParser.candidatesIn(it.text).isNotEmpty() }.minByOrNull { hypot((it.left + it.right) / 2f - cx, it.centerY - cy) / it.height }
+        val a = box.filter { it.height > 0 && PriceParser.hasPrice(it.text) }.minByOrNull { hypot((it.left + it.right) / 2f - cx, it.centerY - cy) / it.height }
         val ax = a?.let { (it.left + it.right) / 2f } ?: cx; val ay = a?.centerY ?: cy
         val reach = a?.let { maxOf((it.right - it.left) * 1.6f, w * 0.18f) } ?: w.toFloat()
         val tag = a?.let { b -> box.filter { abs((it.left + it.right) / 2f - ax) <= reach && abs(it.centerY - ay) <= b.height * 4f } } ?: box

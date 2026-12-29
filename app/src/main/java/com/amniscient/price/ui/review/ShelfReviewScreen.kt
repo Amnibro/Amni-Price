@@ -78,7 +78,7 @@ class ShelfReviewViewModel(
     var channel by mutableStateOf(session.channel)
 
     val fromScan = draft?.fromScan == true
-    private val fixedProductId = draft?.productId
+    private val fixedProductId get() = draft?.takeIf { barcode.trim() == it.barcode }?.productId
     var name by mutableStateOf(draft?.productName.orEmpty())
     var barcode by mutableStateOf(draft?.barcode.orEmpty())
     var size by mutableStateOf(draft?.sizeText.orEmpty())
@@ -101,7 +101,8 @@ class ShelfReviewViewModel(
         // A known barcode fills in the name we saved last time.
         if (name.isBlank() && barcode.isNotBlank()) {
             viewModelScope.launch {
-                repository.findByBarcode(barcode)?.let { if (name.isBlank()) name = it.name }
+                val requested = barcode
+                repository.findByBarcode(requested)?.let { if (requested == barcode && name.isBlank()) onNameChange(it.name) }
             }
         }
     }
@@ -119,10 +120,12 @@ class ShelfReviewViewModel(
     /** Looks up what we know about this product and store, as the form changes. */
     suspend fun refreshContext() {
         val summaries = repository.productSummaries.first()
-        val match = summaries.firstOrNull { s ->
-            (fixedProductId != null && s.product.id == fixedProductId) ||
-                (barcode.isNotBlank() && s.product.barcode == barcode) ||
-                (name.isNotBlank() && s.product.normalizedName == normalizeName(name))
+        val id = fixedProductId
+        val match = when {
+            id != null -> summaries.firstOrNull { it.product.id == id }
+            barcode.isNotBlank() -> summaries.firstOrNull { it.product.barcode == barcode.trim() }
+            name.isNotBlank() -> summaries.firstOrNull { it.product.normalizedName == normalizeName(name) }
+            else -> null
         }
         known = match
         if (match != null && !categoryTouched) category = match.product.category

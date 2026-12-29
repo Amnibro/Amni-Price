@@ -33,7 +33,7 @@ object PriceParser {
     private val bareRun = Regex("""^\s*(\d{3,4})\s*$""")
     private val splitDollars = Regex("""^\s*\$?\s*(\d{1,2})\s*$""")
     private val splitCents = Regex("""^\s*(\d{2})\s*[¢c]?\s*$""", opts)
-    private val nameNoise = Regex("""\b(price|everyday|rewards?|you pay|with card|limit|guiding stars?|each|ea|per|retail|aisle|shelf)\b""", opts)
+    private val nameNoise = Regex("""\b(now|save|sale|special|deal|price|everyday|rewards?|you pay|with card|limit|guiding stars?|each|ea|per|retail|aisle|shelf)\b""", opts)
     private val cents = Regex("""(?<![\d.])(\d{1,2})\s*[¢c](?![a-z])""", opts)
     private val unitPriceHint = Regex(
         """(?:\bper\s+|/\s*)(?:fl\.?\s*oz|g|kg|lbs?|oz|ounces?|pounds?|qt|gal|ml|l|ltr|count|ct|100\s*(?:g|ml))\b|\bunit\s*price\b|\b(?:was|reg|regular|save|savings|coupon|discount|msrp|retail\s+value|compare\s+at|list\s+price|deposit|cash\s+back|rebate|sku|plu|upc|item\s+number|previously|original\s+price|without\s+card)\b(?=[^\d]*\d)|\bitem\s*#|\d\s*(?:off|cash\s+back)\b""",
@@ -43,28 +43,44 @@ object PriceParser {
     private val noiseHint = Regex("""\b(sku|upc|plu|item\s*#|reg(ular)?\s*price|was)\b""", opts)
     private val barcodeStripes = Regex("""^[IlL1|!iNMHVWUJ\[\]]{6,}$""")
 
+    private val weights = requireNotNull(PriceParser::class.java.getResourceAsStream("/adam-shelf.tsv")).bufferedReader().useLines { rows ->
+        rows.associate { it.substringBefore('\t') to it.substringAfter('\t').toInt() }
+    }
+    private val cue = Regex("\\b(?:" + weights.keys.sortedByDescending { it.length }.joinToString("|") { it.replace(" ", "\\s+") } + ")\\b", opts)
+    private val spaces = Regex("\\s+")
+    private val nextOffer = Regex("""(?i)\s+(?=(?:now|was|save|savings|sale|reg(?:ular)?|original|you pay|you save|member price|with card|unit price|our price|special|clearance|rollback)\b)""")
+    private val misreadZero = Regex("""(?i)(?<=\d[.,])(?:o[0-9o]|[0-9]o)\b""")
+    private val inlineAmount = Regex("""(?:\x24\s*|\b\d{1,2}\s*(?:for|/)\s*\x24?|\b\d{1,4}[.,]\d{2}\b|\b\d{1,2}¢)""", opts)
+    private fun margin(text: String): Int = cue.find(text)?.let { weights[it.value.lowercase().replace(spaces," ")] } ?: 0
+    private fun offers(text: String) = misreadZero.replace(text) { it.value.replace('o','0',true) }.split(nextOffer).filter(String::isNotBlank)
+    internal fun hasPrice(text: String) = offers(text).any { !unitPriceHint.containsMatchIn(it) && margin(it) >= 0 && candidatesIn(it).any { (c, _) -> c in 1..999_999 } }
     fun parse(raw: List<OcrLine>): ShelfTagResult {
         if (raw.isEmpty()) return ShelfTagResult(null, null, null, false)
-        val lines = joinSuperscript(raw)
+        val lines = joinSuperscript(raw).flatMap { line -> offers(line.text).map { line.copy(text = it) } }
         val maxHeight = lines.maxOf { it.height }.coerceAtLeast(1).toFloat()
         val candidates = lines.flatMap { line ->
             val relHeight = if (line.height > 0) line.height / maxHeight else 0.5f
+            val weight = margin(line.text)
+            val unit = unitPriceHint.containsMatchIn(line.text)
+            val noise = noiseHint.containsMatchIn(line.text)
+            if (weight < 0 && !unit) return@flatMap emptyList()
             candidatesIn(line.text).map { (c, bonus) ->
-                val unit = unitPriceHint.containsMatchIn(line.text)
-                val noise = noiseHint.containsMatchIn(line.text)
                 PriceCandidate(
                     cents = c,
-                    score = relHeight + bonus - (if (unit) 1f else 0f) - (if (noise) 0.6f else 0f),
+                    score = relHeight + bonus + weight.coerceAtLeast(0) / 100f - (if (unit) 1f else 0f) - (if (noise) 0.6f else 0f),
                     isUnitPrice = unit,
                     line = line.text,
                 )
             }
         }.filter { it.cents in 1..999_999 }
 
-        val best = candidates.filterNot { it.isUnitPrice }.maxByOrNull { it.score }
+        val offers = candidates.filterNot { it.isUnitPrice }
+        val best = offers.maxByOrNull { it.score }?.takeUnless { top -> offers.any { it.cents != top.cents && it.score == top.score } }
         val anchor = best?.let { b -> lines.firstOrNull { it.text == b.line } }
-        val name = guessName(anchor?.let { a -> lines.filter { a.height <= 0 || kotlin.math.abs(it.centerY - a.centerY) <= a.height * 3.5f } } ?: lines, best?.line)
-        val size = lines.firstNotNullOfOrNull { UnitParser.parse(it.text)?.sourceText }
+        val nearby = anchor?.let { a -> lines.filter { a.height <= 0 || kotlin.math.abs(it.centerY - a.centerY) <= a.height * 3.5f } } ?: lines
+        val inline = anchor?.let { a -> inlineAmount.find(a.text)?.let { a.copy(text = a.text.take(it.range.first).trim()) } }
+        val name = guessName(nearby, best?.line) ?: inline?.let { guessName(listOf(it), null) }
+        val size = lines.filterNot { unitPriceHint.containsMatchIn(it.text) }.firstNotNullOfOrNull { line -> UnitParser.parse(line.text)?.sourceText?.takeUnless { it.endsWith("ea",true) } }
         val onSale = lines.any { saleHint.containsMatchIn(it.text) }
         return ShelfTagResult(best?.cents, name, size, onSale, candidates.sortedByDescending { it.score })
     }

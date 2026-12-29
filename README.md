@@ -31,6 +31,10 @@ with one source or uninstall before switching.
 - **Live shelf-tag reading.** CameraX plus on-device OCR read price, name, size and barcode in real
   time. Multi-buys ("2 for $5") become per-item prices, unit-price lines are ignored, sale tags
   are flagged. Tap to focus, pinch to zoom, flashlight, and a haptic tick on each detection.
+- **Review a shelf photo.** Center one tag and press the shutter, or pick a photo from the
+  gallery. The scanner reads that image on your phone and prefills an editable price. It uses
+  [Adam Mini's shelf-tag scores](tools/shelf/README.md) to distinguish current offers from
+  savings and former prices. A barcode by itself can identify a product without filling in an old price.
 - **One-tap save.** Choose the store you're in once, then save each item with one tap. A
   duplicate guard skips re-saving the same price, and a counter tracks your in-store session.
 - **Price change at a glance.** Rescan something and see "↑ 8%" vs. your last visit, plus the

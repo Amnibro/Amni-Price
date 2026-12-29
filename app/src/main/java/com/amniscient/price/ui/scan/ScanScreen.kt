@@ -59,6 +59,7 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -111,6 +112,7 @@ fun ScanScreen(
     val prefs = LocalUiPrefs.current
     val snackbar = LocalSnackbar.current
 
+    DisposableEffect(vm) { onDispose { vm.clearLive() } }
     LaunchedEffect(Unit) {
         vm.consumeModeRequest()
         vm.detectNearbyStore()
@@ -124,7 +126,7 @@ fun ScanScreen(
 
     val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
-            vm.processReceipt({ it.readText(uri) }, onReady = onReceiptCaptured)
+            vm.beginPhoto()?.let { id -> vm.processPhoto(id,{ engine,shelf -> engine.photo(uri,shelf) },onShelfCaptured,onReceiptCaptured) }
         }
     }
 
@@ -196,6 +198,7 @@ fun ScanScreen(
                 ScanMode.entries.forEachIndexed { i, mode ->
                     SegmentedButton(
                         selected = state.mode == mode,
+                        enabled = !state.processing,
                         onClick = { vm.setMode(mode) },
                         shape = SegmentedButtonDefaults.itemShape(i, ScanMode.entries.size, MaterialTheme.shapes.small),
                         colors = SegmentedButtonDefaults.colors(
@@ -235,8 +238,8 @@ fun ScanScreen(
                     state = state,
                     canQuickSave = vm.canQuickSave(state, currentStoreId),
                     hasStore = currentStoreId != null,
-                    onQuickSave = vm::quickSave,
-                    onEdit = { vm.captureShelf(); onShelfCaptured() },
+                    onQuickSave = { vm.quickSave(state.live) },
+                    onEdit = { vm.editLive(state.live,onShelfCaptured) },
                     onClear = vm::clearLive,
                     onOpenProduct = onOpenProduct,
                 )
@@ -258,7 +261,7 @@ fun ScanScreen(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         CircularProgressIndicator(color = Amni.palette.brass, strokeWidth = 2.dp)
                         Spacer(Modifier.height(12.dp))
-                        Eyebrow(if (state.mode == ScanMode.MENU) tr(R.string.s_reading_menu) else tr(R.string.s_reading_receipt), color = Color.White)
+                        Eyebrow(tr(when (state.mode) { ScanMode.SHELF -> R.string.s_scanning; ScanMode.MENU -> R.string.s_reading_menu; ScanMode.RECEIPT -> R.string.s_reading_receipt }), color = Color.White)
                     }
                 }
             }
@@ -272,20 +275,13 @@ fun ScanScreen(
             val sideColors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = Amni.palette.panel2)
             FilledTonalIconButton(
                 onClick = { pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                enabled = state.mode != ScanMode.SHELF,
+                enabled = !state.processing,
                 colors = sideColors,
             ) { Icon(Icons.Default.PhotoLibrary, tr(R.string.s_pick_photo_or_screenshot)) }
 
-            ShutterButton(enabled = hasCamera && !state.processing) {
-                when (state.mode) {
-                    ScanMode.SHELF -> {
-                        vm.captureShelf()
-                        onShelfCaptured()
-                    }
-                    ScanMode.RECEIPT, ScanMode.MENU -> takeReceiptPhoto(context, imageCapture, vm, onReceiptCaptured)
-                }
+            ShutterButton(enabled = hasCamera && camera != null && !state.processing) {
+                takePhoto(context,imageCapture,vm,onShelfCaptured,onReceiptCaptured)
             }
-
             FilledTonalIconButton(
                 onClick = {
                     torchOn = !torchOn
@@ -298,19 +294,15 @@ fun ScanScreen(
     }
 }
 
-private fun takeReceiptPhoto(context: Context, imageCapture: ImageCapture, vm: ScanViewModel, onReady: () -> Unit) {
-    imageCapture.takePicture(
-        ContextCompat.getMainExecutor(context),
-        object : ImageCapture.OnImageCapturedCallback() {
-            override fun onCaptureSuccess(image: ImageProxy) {
-                vm.processReceipt({ it.readText(image) }, onReady = onReady, onFinally = { image.close() })
-            }
-
-            override fun onError(exception: ImageCaptureException) = Unit
-        },
-    )
+private fun takePhoto(context: Context, imageCapture: ImageCapture, vm: ScanViewModel, onShelf: () -> Unit, onReceipt: () -> Unit) {
+    val id = vm.beginPhoto() ?: return
+    try {
+        imageCapture.takePicture(ContextCompat.getMainExecutor(context),object : ImageCapture.OnImageCapturedCallback() {
+            override fun onCaptureSuccess(image: ImageProxy) = vm.processPhoto(id,{ engine,shelf -> engine.photo(image,shelf) },onShelf,onReceipt) { image.close() }
+            override fun onError(exception: ImageCaptureException) = vm.photoFailed(id,exception)
+        })
+    } catch (e: Exception) { vm.photoFailed(id,e) }
 }
-
 @Composable
 private fun ShutterButton(enabled: Boolean, onClick: () -> Unit) {
     val ring = if (enabled) Amni.palette.brass else MaterialTheme.colorScheme.outline
